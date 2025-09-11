@@ -145,6 +145,7 @@ swanctl --log
     onyxedge@lakshman-dagw:~$
     ```
 * Get the following from `ip xfrm state`. For both dirs
+    * Cool-tip: ESP Is mostly what you want -- for this ip xfrm state is mostly self-sufficient.
     ```
     onyxedge@lakshman-dagw:~$ sudo ip xfrm state
     src 192.168.123.68 dst 192.168.123.55
@@ -177,14 +178,14 @@ swanctl --log
         SK_ar, from charon log
         Integrity algorithm, from ipsec_sas output. This is mostly HMAC-SHA2-256-128 for AGW-AP ipsec
 * Click one ESP packet. Goto `Edit->Preferences->Protocol->ESP`.
-* Check-box all 4 items.
+* Check-box all 4 items. This is REALLY important for wireshark to auto-decrypt the packets on loading the file.
 * Click Edit against ESP SAs. Add 2 entries from that of xfrm state output
     Protocol: IPv4
     SrcIP, Dst IP
     SPI
     Encryption algo. This is typically AES-CBC for AGW-AP ipsec.
     Encryption key.
-    Authentication algo. This is typically HMAC-SHA2-256-128 for AGW-AP ipsec
+    Authentication algo. This is typically HMAC-SHA-256-128 [RFC4868] / HMAC-SHA-1-96 [RFC2404] for AGW-AP ipsec
     Authentication key.
 * Editing via file
     ```
@@ -194,6 +195,14 @@ swanctl --log
     #vbox , virtual box
     /home/lakshman/host_c/Users/laksh/AppData/Roaming/Wireshark
     ```
+* sample file:
+   ```
+   $ cat esp_sa
+   "IPv4","10.3.4.68","172.126.76.180","0xce7a283a","AES-CBC [RFC3602]","0x373213cadc8931768ab59d9a5fab38fc","HMAC-SHA-1-96 [RFC2404]","0x033e26c78e05aa917306b6d0d0dff0dfffd2889a"
+   "IPv4","172.126.76.180","10.3.4.68","0xc0e4f9d2","AES-CBC [RFC3602]","0x52c01b3b1e79af25dd4079a1b4a141a2","HMAC-SHA-1-96 [RFC2404]","0xe1b822e2b16f12fd924be88a6da2955865dea9f9"
+   $ cat ikev2_decryption_table
+   bc13d22cdacdd36f,e2dfea182deb5d6e,3ba5b1205a672f9a7561a3218f896030,43133ea7ceab42a4939615a45b223102,"AES-CBC-128 [RFC3602]",e85714504b45164a5c4de60ccc5f775c2502e1dfb61bf9dff3c8a808d3201f6f,137c539c46e884f63af98070e9e7c9ef6ca1cba17ced82873c09aae7a9547675,"HMAC_SHA2_256_128 [RFC4868]"
+   ```
 
 #Sources
 

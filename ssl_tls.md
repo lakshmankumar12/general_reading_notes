@@ -340,11 +340,101 @@ openssl req -new -x509 -days 365 -key fd.key -out fd.crt \
 #(rare)signing our own certificate from a csr if present
 openssl x509 -req -days 365 -in fd.csr -signkey fd.key -out fd.crt
 
-#a CA signing a host
-openssl x509 -req -days 365 -in host.csr \
-     -CA site-root.crt -CAkey site-root.key -CAcreateserial \
-     -out host.crt -extensions user_crt -extfile host.cnf
+## a fairly invoved host conf file
+cat <<EOF > host.cnf
+[ req ]
+prompt              = no
+distinguished_name  = req_distinguished_name
+policy              = policy_match
+x509_extensions     = user_crt
+req_extensions      = v3_req
 
+[ req_distinguished_name ]
+countryName                     = CN
+stateOrProvinceName             = TX
+localityName                    = Austin
+0.organizationName              = gxc
+organizationalUnitName          = gxc
+commonName                      = nms1.1.prov.gxc.io
+
+[ user_crt ]
+basicConstraints        = critical, CA:FALSE
+subjectKeyIdentifier    = hash
+authorityKeyIdentifier  = keyid:always, issuer:always
+keyUsage                = critical, nonRepudiation, digitalSignature, keyEncipherment, keyAgreement
+extendedKeyUsage        = critical, serverAuth, clientAuth
+subjectAltName          = @alt_names
+
+[ v3_req ]
+basicConstraints        = critical, CA:FALSE
+subjectKeyIdentifier    = hash
+keyUsage                = critical, nonRepudiation, digitalSignature, keyEncipherment, keyAgreement
+extendedKeyUsage        = critical, serverAuth, clientAuth
+subjectAltName          = @alt_names
+
+[alt_names]
+DNS.1   = nms1.1.prov.gxc.io
+EOF
+
+## a very simple config file
+cat <<EOF > host.cnf
+[ req ]
+prompt              = no
+distinguished_name  = req_distinguished_name
+
+[ req_distinguished_name ]
+countryName         = US
+commonName          = my_name
+EOF
+
+
+#a CA signing a host
+CLIENT_CRT=host.crt  ## will be output
+CLIENT_KEY=host.key  ## what you have
+CLIENT_CNF=host.cnf  ## sth shown above (save this for making it easier to renew)
+CLIENT_CSR=host.csr  ## will be generated
+ROOT_KEY=certifier.key
+ROOT_CRT=certifier.crt
+validity=365
+
+# generate a csr (both first time or renew)
+openssl req -new -key ${CLIENT_KEY} -config ${CLIENT_CNF} -out ${CLIENT_CSR}
+openssl x509 -req -in ${CLIENT_CSR} -CA ${ROOT_CRT} -CAkey ${ROOT_KEY} -CAcreateserial -out ${CLIENT_CRT} -days ${validity} -extfile ${CLIENT_CNF} -extensions v3_req
+
+## sign to the exact time - in YYYYMMDDHHMMSSZ format
+cat <<EOF > $CLIENT_CA_CONF
+[ ca ]
+default_ca = my_ca
+
+[ my_ca ]
+dir             = .
+certs           = \$dir
+new_certs_dir   = \$dir
+database        = \$dir/index.txt
+serial          = \$dir/serial
+certificate     = $ROOT_CRT
+private_key     = $ROOT_KEY
+default_md      = sha256
+policy          = policy_any
+x509_extensions = usr_cert
+
+[ policy_any ]
+commonName             = supplied
+countryName            = optional
+stateOrProvinceName    = optional
+organizationName       = optional
+organizationalUnitName = optional
+emailAddress           = optional
+
+[ usr_cert ]
+basicConstraints = CA:FALSE
+EOF
+touch index.txt
+echo 1000 > serial
+
+startdate=$(date -u "+%Y%m%d%H%M%SZ")
+enddate=20260905045645Z
+openssl ca -config ${CLIENT_CA_CONF} -in ${CLIENT_CSR} -out ${CLIENT_CRT} -keyfile ${ROOT_KEY} -cert ${ROOT_CRT} -startdate ${startdate} -enddate ${enddate} -batch -notext
 
 #read a certificate
 file="fd.crt"
@@ -364,17 +454,37 @@ openssl x509 -inform PEM -in fd.pem -outform DER -out fd.der
 openssl x509 -inform DER -in fd.der -outform PEM -out fd.pem
 
 #convert key, pem-cert, cert-chain into pfx
-openssl pkcs12 -export -name "My Certificate" -out fd.p12 \
-      -inkey fd.key -in fd.crt -certfile fd-chain.crt
+name="My Magma Certificate"
+outfile=result.pfx
+inkey=fd.key
+incrt=fd.crt
+pass="whatever"
+openssl pkcs12 -export -name "$name" -out $outfile -inkey $inkey -in $incrt -passout pass:${pass}
+## with a root-cert
+inrootchain=rootchain.crt
+openssl pkcs12 -export -name "$name" -out $outfile -inkey $inkey -in $incrt -certfile $inrootchain -passout pass:${pass}
 
 #pfx to pem
 ## you will have to manually split the parts
-### Note add -legacy if required.
-openssl pkcs12 -in fd.p12 -out fd.pem -nodes
+### Note add -legacy if required. <<--- USE THIS -legacy if you see errors
+infile=in.pfx
+outfile=cert.pem
+openssl pkcs12 -in $infile -out $outcert -nodes
+openssl pkcs12 -in $infile -out $outcert -nodes -legacy
+## to get key
+infile=in.pfx
+outfile=mykey.pem
+openssl pkcs12 -in $infile -nocerts -nodes -out $outfile
+openssl pkcs12 -in $infile -nocerts -nodes -out $outfile -legacy
+
 
 ## read a .pfx file
-openssl pkcs12 -in infile.pfx -nocerts -out privateKey.pem -passin:whatever -passout pass:qwert
-openssl pkcs12 -in infile.pfx -nokeys -out certs.pem -passin:whatever -passout pass:qwert
+infile=...in.pfx
+outcert=..out.cert.pem
+outkey=..out.key.pem
+password=...
+openssl pkcs12 -in ${infile} -nocerts -out ${outkey}  -passin pass:${password} -nodes -legacy
+openssl pkcs12 -in ${infile} -nokeys  -out ${outcert} -passin pass:${password} -nodes -legacy
 
 ## generate random bytes of a given length
 openssl rand 32
@@ -494,6 +604,15 @@ openssl verify -CAfile ${rootcert} ${certfile}
 openssl verify -CAfile site-root.crt server.crt
 
 openssl s_client -connect localhost:1443 -CAfile site-root.crt -servername server.gxc.io
+
+url="sas-emulator.dev-gxcnetwork.com:50000"
+mycert=..
+mykey=...
+rootcert=...
+
+openssl s_client -connect ${url} -cert ${mycert} -key ${mykey} -CAfile ${rootcert}
+openssl s_client -connect ${url} -CAfile ${rootcert}
+openssl s_client -connect ${url}
 
 curl -vvv --cert client.crt --key client.key --cacert site-root.crt --resolve server.gxc.io:1443:127.0.0.1 https://server.gxc.io:1443
 
