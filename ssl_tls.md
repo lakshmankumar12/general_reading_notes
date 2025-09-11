@@ -242,68 +242,37 @@ openssl dhparam -text -2 2048
 
 ```
 
-## CSR
-
-
-```sh
-
-#create a certificate signing request
-openssl req -new -key fd.key -out fd.csr
-### .. and fill fields manually
-
-## extendedKeyUsage -- clientAuth / serverAuth
-
-# from a config file
-cat <<EOF > host.cnf
-[ req ]
-prompt              = no
-distinguished_name  = req_distinguished_name
-policy              = policy_match
-x509_extensions     = user_crt
-req_extensions      = v3_req
-
-[ req_distinguished_name ]
-countryName                     = IN
-stateOrProvinceName             = KARNATAKA
-localityName                    = BENGALURU
-0.organizationName              = gxc
-organizationalUnitName          = gxc
-commonName                      = host.gxc.io
-
-[ user_crt ]
-basicConstraints        = critical, CA:FALSE
-subjectKeyIdentifier    = hash
-authorityKeyIdentifier  = keyid:always, issuer:always
-keyUsage                = critical, nonRepudiation, digitalSignature, keyEncipherment, keyAgreement
-extendedKeyUsage        = critical, clientAuth
-subjectAltName          = @alt_names
-
-[ v3_req ]
-basicConstraints        = critical, CA:FALSE
-subjectKeyIdentifier    = hash
-keyUsage                = critical, nonRepudiation, digitalSignature, keyEncipherment, keyAgreement
-extendedKeyUsage        = critical, clientAuth
-subjectAltName          = @alt_names
-
-[alt_names]
-DNS.1   = host.gxc.io
-DNS.2   = host1.gxc.io
-IP.1    = 192.168.122.18
-EOF
-openssl req -key host.key -config host.cnf -new -out host.csr
-
-#dump the csr
-openssl req -in fd.csr -text -noout
-#you can also verify
-openssl req -in fd.csr -text -noout -verify
-
-#already have a cert.. just get a csr to extend it.
-openssl x509 -x509toreq -in fd.crt -out fd.csr -signkey fd.key
-
-```
-
 ## Issue Cert
 
+### General Idea
+```sh
+## normal case: this gets a csr
+openssl req -new -out output.csr -key inkey.pem -config in.cfg
+## if you drop the -config, it will interactively ask details
+##args:
+##  -set_serial 0xe76186cbfe816195            ## use a given serial for the cert
+##  -subj "/C=GB/L=London/O=Feisty Duck Ltd/CN=www.feistyduck.com"
+
+## not-so-normal: this directly gets a self-signed cert (you have to pass validity extra)
+openssl req -new -x509 -out output.crt -key inkey -config in.cfg -days 365
+
+## normal case: this gets a cert from a csr 
+openssl x509 -req -out out.crt -in in.csr -CA cacrt.pem -CAkey cakey.pem -CAcreateserial -days 365
+## optional args: -extfile ${CLIENT_CNF} -extensions v3_req
+## rare case: can subsitute -CA cacrt.pem -CAkey cakey.pem, with -signkey for self-signed
+openssl x509 -req -out out.crt -in in.csr -signkey cakey.pem -days 365
+
+## normal: this gets a csr from a cert
+openssl x509 -x509toreq -in exiting.crt -out out.csr -signkey client.key
+
+## normal: study a csr
+openssl req -in fd.csr -text -noout
+
+## not clear what is verified here
+openssl req -in fd.csr -text -noout -verify
+```
+
+### self-signing
 
 ```sh
 
@@ -330,15 +299,11 @@ keyUsage  = critical, cRLSign, digitalSignature, keyCertSign
 nsComment = "OpenSSL Generated Certificate"
 EOF
 openssl req -new -x509 -days 365 -config root.cnf  -key site-root.key -out site-root.crt
-## other args
-##  -set_serial 0xe76186cbfe816195            ## use a given serial for the cert
+```
 
-#non-interfactive - just with subj and no extensions
-openssl req -new -x509 -days 365 -key fd.key -out fd.crt \
-        -subj "/C=GB/L=London/O=Feisty Duck Ltd/CN=www.feistyduck.com"
+### client-cert signing
 
-#(rare)signing our own certificate from a csr if present
-openssl x509 -req -days 365 -in fd.csr -signkey fd.key -out fd.crt
+```sh
 
 ## a fairly invoved host conf file
 cat <<EOF > host.cnf
@@ -374,6 +339,8 @@ subjectAltName          = @alt_names
 
 [alt_names]
 DNS.1   = nms1.1.prov.gxc.io
+DNS.2   = host1.gxc.io
+IP.1    = 192.168.122.18
 EOF
 
 ## a very simple config file
@@ -399,9 +366,17 @@ validity=365
 
 # generate a csr (both first time or renew)
 openssl req -new -key ${CLIENT_KEY} -config ${CLIENT_CNF} -out ${CLIENT_CSR}
+# and sign
 openssl x509 -req -in ${CLIENT_CSR} -CA ${ROOT_CRT} -CAkey ${ROOT_KEY} -CAcreateserial -out ${CLIENT_CRT} -days ${validity} -extfile ${CLIENT_CNF} -extensions v3_req
 
+```
+
+#### sign with a exact end date using openssl ca
+
+```sh
+
 ## sign to the exact time - in YYYYMMDDHHMMSSZ format
+### pay !!!A-T-T-E-N-T-I-O-N!!! to the serial-to-use, client-name to use etc..
 cat <<EOF > $CLIENT_CA_CONF
 [ ca ]
 default_ca = my_ca
@@ -468,14 +443,14 @@ openssl pkcs12 -export -name "$name" -out $outfile -inkey $inkey -in $incrt -cer
 ## you will have to manually split the parts
 ### Note add -legacy if required. <<--- USE THIS -legacy if you see errors
 infile=in.pfx
-outfile=cert.pem
+outcert=cert.pem
 openssl pkcs12 -in $infile -out $outcert -nodes
 openssl pkcs12 -in $infile -out $outcert -nodes -legacy
 ## to get key
 infile=in.pfx
-outfile=mykey.pem
-openssl pkcs12 -in $infile -nocerts -nodes -out $outfile
-openssl pkcs12 -in $infile -nocerts -nodes -out $outfile -legacy
+outkey=mykey.pem
+openssl pkcs12 -in $infile -nocerts -nodes -out $outkey
+openssl pkcs12 -in $infile -nocerts -nodes -out $outkey -legacy
 
 
 ## read a .pfx file
