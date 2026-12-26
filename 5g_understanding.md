@@ -23,7 +23,7 @@ N1  -   UE to AMF (control plane)
 N2  -   NR to AMF (control plane)
 N3  -   NR to UPF (user plane)
 N4  -   SMF to UPF
-N6  -   UPF to Data-Network
+N6  -   UPF to Data-Network (Sgi-userplane)
 N7  -   SMF to PCF
 N8  -   AMF to UDM
 N9  -   UPF to UPF
@@ -406,4 +406,18 @@ NWDAF -  ?? (inter-working something)
         * If RAN can't pick, it will send to default AMF
 * New AMF contacts old AMF to collect UE-context
 
+# header sizes
+
+```
+IP Length    = N             (Ip calls out full pkt length, including its own headers in plain bytes)
+UDP length   = N - 20        (UDP also calls out full length, including its own header)
+UDP payload  = N - 28        (udp hdr is always 8 bytes)
+GTPU lenght  = N - 36        (gtpu length is udp-payload minus first 8 bytes- this has flags(1), msg-type(1), length(2) + teid(4))
+                                 4G-GTPU is typically just those 8 bytes
+                                 5G-GTPU has 8 more
+                                    - W1: (seq(2)/pdu-num(1)/next-hdr(1)) .. Typically only ext-hder is present, but the whole 4 bytes is put.
+                                    - W2: pdu-session-container      (hdr-len(1), flags/qfi(2), next-hdr(1))
+Inner IP Len = N - 36 for 4g  (this 36 is MTU loss for 4G)
+Inner IP Len = N - 44 for 5g  (this 44 is MTU loss for 5G)
+```
 

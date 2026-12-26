@@ -94,6 +94,12 @@ https://tounicode.blogspot.com/p/sanskrit-98-to-unicode-converter-01.html
 http://dabeaz.com/coroutines/Coroutines.pdf
 https://bbc.github.io/cloudfit-public-docs/asyncio/asyncio-part-1
 
+# Machine Learning AI
+
+# Math Tools
+
+https://www.desmos.com/
+
 # Finance
 
 https://www.mattcutts.com/blog/investing-reading-list/

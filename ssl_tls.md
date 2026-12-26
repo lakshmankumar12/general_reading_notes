@@ -518,6 +518,9 @@ openssl dgst -sha256 -sign privkey.pem -out sign.sha256 file_to_be_signed
 # verify the signature
 openssl dgst -sha256 -verify pubkey.pem -signature sign.sha256 file_to_be_signed
 
+# signature of a cert file
+openssl x509 -in ${certfile} -noout -subject -dates -fingerprint -sha256
+
 
 ```
 
@@ -558,6 +561,9 @@ openssl crl2pkcs7 -nocrl -certfile $file | openssl pkcs7 -print_certs -noout -te
 * see the trust chain
 
 ```sh
+### I-M-P-O-R-T-A-N-T:
+###  dont give https
+###  always give port, even if its 443
 openssl s_client -showcerts -connect www.serverfault.com:443
 ## optional
 -cert cerfile
@@ -574,22 +580,42 @@ openssl s_client -showcerts -connect www.serverfault.com:443
 ## openssl testing
 
 ```sh
-
-openssl verify -CAfile ${rootcert} ${certfile}
-openssl verify -CAfile site-root.crt server.crt
-
-openssl s_client -connect localhost:1443 -CAfile site-root.crt -servername server.gxc.io
-
+## test a endpoint
 url="sas-emulator.dev-gxcnetwork.com:50000"
 mycert=..
 mykey=...
-rootcert=...
-
-openssl s_client -connect ${url} -cert ${mycert} -key ${mykey} -CAfile ${rootcert}
-openssl s_client -connect ${url} -CAfile ${rootcert}
+cacert=...
+openssl s_client -connect ${url} -cert ${mycert} -key ${mykey} -CAfile ${cacert}
+openssl s_client -connect ${url} -CAfile ${cacert}
 openssl s_client -connect ${url}
 
-curl -vvv --cert client.crt --key client.key --cacert site-root.crt --resolve server.gxc.io:1443:127.0.0.1 https://server.gxc.io:1443
+
+mycert=..
+mykey=..
+cacert=..
+servername=...
+serverport=..
+replaceip=..
+resolve="--resolve $servername:$port:$replaceip"
+eval curl -vvv --cert ${mycert} --key ${mykey} --cacert ${cacert} $resolve https://${servername}:${serverport}
+
+## verify if a cert is okay against a ca-cert
+mycert=...
+cacert=...
+openssl verify -CAfile ${cacert} ${mycert}
+
+## verify if a key and cert are okay for each other
+# For RSA keys:
+mykey=..
+mycert=...
+diff <(openssl x509 -noout -modulus -in ${mycert} | openssl md5) \
+     <(openssl rsa  -noout -modulus -in ${mykey}  | openssl md5) \
+&& echo "MATCH" || echo "MISMATCH"
+# For EC keys:
+diff <(openssl x509 -noout -modulus -in ${mycert} | openssl md5) \
+     <(openssl ec   -noout -modulus -in ${mykey}  | openssl md5) \
+&& echo "MATCH" || echo "MISMATCH"
+
 
 ```
 

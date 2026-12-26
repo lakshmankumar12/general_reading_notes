@@ -310,23 +310,45 @@ spec:
 
 * A quick simply way to expose a port to a pod w/o creating a service.
 
+When you run kubectl port-forward svc/orc8r-bootstrapper -n orc8r local:target, kubectl:
+
+1. Resolves the service's selector to find matching pods/alternatively you can directly give your pod in the command
+2. Picks one pod (not all of them)
+3. Opens a tunnel through the API server → kubelet → that specific pod's target port from your kubectl-client's local port
+
 ### Service types
 
 * ClusterIP
-    * This is the default
-    * Exposes a service which is only accessible from within the cluster.
+    * This is the default. Each service gets an IP at instantiation and has a port by config-definition.
+    * Accessible only from within the cluster.
     * Requests coming to the IP and port of the service will be forwarded
-      to the IP and port of ONE OF THE PODS belonging to the service at that moment.
-    * (not sure - check) you can use forward-port to expose localhost to the cluster
+     to the IP and target-port of ONE OF THE PODS belonging to the service at that moment.
+    * kubectl svc output will show `<svc-port/protocol>`
 * NodePort
-    * Exposes a service via a static port on every node’s IP.
-    * you can use forward-port to expose localhost to the nodeport
+    * Always also a ClusterIP. In addition gets a node-port (auto-assigned or configured).
+    * Exposes a service via a static node-port on every node's IP.
+       * When traffic hits any node-ip:node-port, this will forward to the backing pod's target-port
+    * kubectl svc output will show `<svc-port>:<node-port>/protocol`
+       * The svc-port is not used when traffic hits the node-port path, but it's still the port
+        the ClusterIP listens on for intra-cluster traffic
 * LoadBalancer
-    * Exposes the service via the cloud provider’s internet-facing load balancer.
-        * If your cluster runs on AWS, this Service will automatically provision
-          an AWS Network Load Balancer (NLB) or Classic Load Balancer (CLB).
+    * Is also a NodePort. The LB listens on the svc-port(s) externally.
+    * Exposes the service via the cloud provider's internet-facing load balancer.
+       * If your cluster runs on AWS, this Service will automatically provision
+        an AWS Network Load Balancer (NLB) or Classic Load Balancer (CLB).
+    * When traffic hits the external-lb-hostname on svc-port, it is forwarded to any internal-node:node-port
+    * kubectl svc output will show `<svc-port>:<node-port>/protocol` (same format as NodePort)
+       * The node-port is embedded in this same service — there's no separate NodePort service
+        in the `kubectl get svc` listing. To trace the full chain (svc-port → node-port → target-port
+        → pod), you need to inspect this LB service's full YAML output.
 * ExternalName
     * Maps a service to a predefined externalName field by returning a value for the CNAME record.
+
+So cluster-ip has one spec.ports[].port, while Nodeport/LB have one extra spec.ports[].nodePort
+
+* For all types, the **selector** in the service definition determines which pods receive traffic.
+  Kubernetes matches pod labels against the selector to build the endpoints list.
+
 
 ### Sample service file
 
@@ -360,6 +382,35 @@ db                                      NodePort       10.107.209.211   <none>  
 domain-proxy-configuration-controller   ClusterIP      10.108.80.166    <none>        8080/TCP                                  4h15m
 kubernetes                              ClusterIP      10.96.0.1        <none>        443/TCP                                   17h
 ```
+
+## ingress
+
+An Ingress is a Kubernetes resource that manages HTTP/HTTPS routing into the cluster — think of it as a Layer 7 (application-level) reverse proxy sitting in front of
+your services.
+
+Instead of giving each service its own LoadBalancer (each costing an AWS NLB), you have one load balancer (the Ingress Controller) that routes based on hostname or
+URL path:
+
+                    ┌─ api.example.com ──→ svc/api-service:80
+Internet → Ingress ─┤
+                    ├─ app.example.com ──→ svc/web-service:80
+                    │
+                    └─ app.example.com/admin ──→ svc/admin-service:80
+
+An Ingress has two parts:
+
+1. Ingress resource — a YAML config that defines routing rules (host, path → service)
+2. Ingress Controller — a pod running nginx/traefik/ALB that reads those rules and does the actual proxying. Without a controller, Ingress resources do nothing.
+
+Compared to what you've seen so far:
+
+┌──────────────────┬───────────┬─────────────────────┬─────────────────────┐
+│                  │   Layer   │ One LB per service? │       Routing       │
+├──────────────────┼───────────┼─────────────────────┼─────────────────────┤
+│ LoadBalancer svc │ L4 (TCP)  │ Yes (expensive)     │ IP + port only      │
+├──────────────────┼───────────┼─────────────────────┼─────────────────────┤
+│ Ingress          │ L7 (HTTP) │ No — shared         │ Host, path, headers │
+└──────────────────┴───────────┴─────────────────────┴─────────────────────┘
 
 
 ## Labels
@@ -454,6 +505,9 @@ kubectl cluster-info
 # node related
 kubectl get nodes
 
+## check for taints
+kubectl describe node/$node | grep -i taint
+
 # pod related
 kubectl get all
 kubectl get pods --show-labels
@@ -475,6 +529,7 @@ kubectl apply -f deployment.yml
 kubectl get deployment/helloworld -o yaml | less
 kubectl describe deployment/deployment_name
 kubectl expose deployment helloworld --type=NodePort
+kubectl expose deploy/nexus -n nexus-artifactory --port 5559 --target-port 5559 --type NodePort --name nexus-srs-docker
 kubectl delete deployment deployment_name
 kubectl rollout history deployment/deployment_name
 kubectl rollout undo deployment/deployment_name
@@ -510,6 +565,26 @@ kubectl port-forward --address <address> svc/<svcname> port1:port2
 
 ## list all port-forwards
 kubectl get svc -o json | jq '.items[] | {name:.metadata.name, p:.spec.ports[] } | select( .p.nodePort != null ) | "\(.name): localhost:\(.p.nodePort) -> \(.p.port) -> \(.p.targetPort)"'
+
+### for node port services:
+###
+#### ports:
+#### - nodePort: 32766
+####   port: 5557
+####   protocol: TCP
+####   targetPort: 5557
+# * port: (or serviceport) The front-door for the service. The service is availabe on ClusterIP:port. Each service gets a IP in the cluster
+# * nodePort: For nodeport type services, the service is also available on this port on all nodes(their ips)
+# * targetPort: The port where inside the pod, the application is listening
+##
+## In a one line listing, you see serviceport:nodeport
+## NAMESPACE           NAME               TYPE           CLUSTER-IP      EXTERNAL-IP PORT(S)         AGE
+## nexus-artifactory   prov-docker-reg    NodePort       10.233.57.43    <none>      5557:32766/TCP  289d
+## monitoring          loki-stack-grafana ClusterIP      10.233.57.83    <none>      80/TCP          274d
+
+## get node-pod distribution .. search: count
+kubectl get pods -A -o wide --no-headers | awk '{n[$8]++} END {for (i in n) print n[i], i}' | sort -rn
+
 
 ## explain a spec
 kubectl explain pod
